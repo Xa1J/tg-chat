@@ -1,0 +1,39 @@
+# One command on the VM:  docker compose up -d --build
+# Then open http://<VM_IP>/
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: chat
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-chat}
+      POSTGRES_DB: chat
+    command: ["postgres", "-c", "max_connections=200", "-c", "shared_buffers=256MB"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chat"]
+      interval: 3s
+      retries: 20
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+asyncpg://chat:${DB_PASSWORD:-chat}@db:5432/chat
+      JWT_SECRET: ${JWT_SECRET:-please-change-me}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8000:8000"   # direct API access (Swagger at http://<VM_IP>:8000/docs)
+
+  web:
+    build: ./client
+    restart: unless-stopped
+    depends_on: [backend]
+    ports:
+      - "80:80"
+
+volumes:
+  pgdata:

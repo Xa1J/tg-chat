@@ -1,0 +1,206 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { api, Channel, Message, Realtime, User } from '../api';
+import { clock, colorFor, dayLabel } from '../util';
+import Avatar from './Avatar';
+
+interface Props {
+  me: User;
+  channel: Channel;
+  rt: Realtime;
+  onBack: () => void;
+  onJoined: () => void;
+  onLeft: () => void;
+  onRead: (channelId: number) => void;
+}
+
+export default function ChatView({ me, channel, rt, onBack, onJoined, onLeft, onRead }: Props) {
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [text, setText] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [hasMore, setHasMore] = useState(true);
+  const [typing, setTyping] = useState<Record<number, { name: string; until: number }>>({});
+  const [error, setError] = useState('');
+  const scroller = useRef<HTMLDivElement>(null);
+  const stickToBottom = useRef(true);
+  const prevHeight = useRef<number | null>(null);
+  const lastTypingSent = useRef(0);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  // initial load
+  useEffect(() => {
+    setMessages([]); setHasMore(true); setTyping({}); setError('');
+    if (!channel.is_member) { setLoading(false); return; }
+    setLoading(true); stickToBottom.current = true;
+    let cancelled = false;
+    api.messages(channel.id).then(ms => {
+      if (cancelled) return;
+      setMessages(ms); setHasMore(ms.length === 50); setLoading(false);
+    }).catch(e => { setError(e.message); setLoading(false); });
+    inputRef.current?.focus();
+    return () => { cancelled = true; };
+  }, [channel.id, channel.is_member]);
+
+  // realtime events
+  useEffect(() => rt.on(ev => {
+    if (ev.type === 'message' && ev.message.channel_id === channel.id) {
+      const m: Message = ev.message;
+      setMessages(prev => {
+        if (prev.some(x => x.id === m.id)) return prev;
+        let next = prev;
+        if (m.author_id === me.id) {
+          const i = prev.findIndex(x => x.pending && x.text === m.text);
+          if (i >= 0) next = [...prev.slice(0, i), ...prev.slice(i + 1)];
+        }
+        return [...next, m];
+      });
+      setTyping(t => { const { [m.author_id]: _, ...rest } = t; return rest; });
+    } else if (ev.type === 'typing' && ev.channel_id === channel.id && ev.user_id !== me.id) {
+      setTyping(t => ({ ...t, [ev.user_id]: { name: ev.name, until: Date.now() + 4000 } }));
+    } else if (ev.type === 'reconnected' && channel.is_member) {
+      // catch up on anything missed while offline
+      api.messages(channel.id).then(ms => setMessages(prev => {
+        const ids = new Set(prev.map(x => x.id));
+        return [...prev, ...ms.filter(x => !ids.has(x.id))].sort((a, b) => (a.pending ? 1e15 : a.id) - (b.pending ? 1e15 : b.id));
+      }));
+    }
+  }), [rt, channel.id, channel.is_member, me.id]);
+
+  // expire typing indicators
+  useEffect(() => {
+    const t = setInterval(() => setTyping(cur => {
+      const now = Date.now();
+      const next = Object.fromEntries(Object.entries(cur).filter(([, v]) => v.until > now));
+      return Object.keys(next).length === Object.keys(cur).length ? cur : next;
+    }), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  // scroll handling: stay at bottom for new messages, keep position when loading older
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    if (prevHeight.current !== null) {
+      el.scrollTop += el.scrollHeight - prevHeight.current;
+      prevHeight.current = null;
+    } else if (stickToBottom.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [messages]);
+
+  // mark read
+  useEffect(() => {
+    const last = [...messages].reverse().find(m => !m.pending);
+    if (last && channel.is_member && document.hasFocus()) {
+      api.markRead(channel.id, last.id).catch(() => {});
+      onRead(channel.id);
+    }
+  }, [messages, channel.id, channel.is_member]); // eslint-disable-line
+
+  async function onScroll() {
+    const el = scroller.current!;
+    stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (el.scrollTop < 200 && hasMore && !loading && messages.length) {
+      setLoading(true);
+      const first = messages.find(m => !m.pending);
+      const older = await api.messages(channel.id, first?.id);
+      prevHeight.current = el.scrollHeight;
+      setMessages(prev => [...older, ...prev]);
+      setHasMore(older.length === 50);
+      setLoading(false);
+    }
+  }
+
+  async function send() {
+    const t = text.trim();
+    if (!t) return;
+    setText('');
+    stickToBottom.current = true;
+    const client_id = Math.random().toString(36).slice(2);
+    const temp: Message = { id: -Date.now(), channel_id: channel.id, author_id: me.id, author_name: me.display_name,
+      text: t, created_at: new Date().toISOString(), pending: true, client_id };
+    setMessages(prev => [...prev, temp]);
+    if (rt.open) rt.send(channel.id, t, client_id);
+    else {
+      try {
+        const m = await api.send(channel.id, t);
+        setMessages(prev => prev.some(x => x.id === m.id)
+          ? prev.filter(x => x.client_id !== client_id)
+          : prev.map(x => (x.client_id === client_id ? m : x)));
+      } catch (e: any) { setError(e.message); setMessages(prev => prev.filter(x => x.client_id !== client_id)); }
+    }
+  }
+
+  function onKey(e: React.KeyboardEvent) {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); return; }
+    if (Date.now() - lastTypingSent.current > 2500) { rt.typing(channel.id); lastTypingSent.current = Date.now(); }
+  }
+
+  async function join() { await api.join(channel.id); onJoined(); }
+  async function leave() { if (confirm(`Leave “${channel.title}”?`)) { await api.leave(channel.id); onLeft(); } }
+
+  const typers = Object.values(typing).map(t => t.name);
+  const subtitle = typers.length
+    ? `${typers.slice(0, 2).join(', ')}${typers.length > 2 ? ` and ${typers.length - 2} more` : ''} typing…`
+    : `${channel.members} member${channel.members === 1 ? '' : 's'}`;
+
+  return (
+    <section className="chat">
+      <header className="chat-head">
+        <button className="icon back" onClick={onBack} aria-label="Back">
+          <svg viewBox="0 0 24 24" width="24" height="24"><path fill="currentColor" d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg>
+        </button>
+        <Avatar id={channel.id} name={channel.title} size={40} />
+        <div className="chat-title">
+          <b>{channel.title}</b>
+          <span className={typers.length ? 'accent' : 'muted'}>{subtitle}</span>
+        </div>
+        {channel.is_member && channel.owner_id !== me.id && (
+          <button className="link small" onClick={leave}>Leave</button>
+        )}
+      </header>
+
+      <div className="messages" ref={scroller} onScroll={onScroll}>
+        {loading && <div className="loader">Loading…</div>}
+        {!channel.is_member && (
+          <div className="empty">{channel.description || 'This channel has no description.'}</div>
+        )}
+        {channel.is_member && !loading && messages.length === 0 && <div className="empty">No messages here yet. Say hi!</div>}
+        {messages.map((m, i) => {
+          const prev = messages[i - 1], next = messages[i + 1];
+          const newDay = !prev || new Date(prev.created_at).toDateString() !== new Date(m.created_at).toDateString();
+          const mine = m.author_id === me.id;
+          const firstInGroup = newDay || !prev || prev.author_id !== m.author_id;
+          const lastInGroup = !next || next.author_id !== m.author_id
+            || new Date(next.created_at).toDateString() !== new Date(m.created_at).toDateString();
+          return (
+            <div key={m.client_id || m.id}>
+              {newDay && <div className="day"><span>{dayLabel(m.created_at)}</span></div>}
+              <div className={`row ${mine ? 'mine' : ''} ${lastInGroup ? 'tail' : ''}`}>
+                {!mine && (lastInGroup ? <Avatar id={m.author_id} name={m.author_name} size={34} /> : <div style={{ width: 34 }} />)}
+                <div className="bubble">
+                  {!mine && firstInGroup && <div className="author" style={{ color: colorFor(m.author_id) }}>{m.author_name}</div>}
+                  <span className="text">{m.text}</span>
+                  <span className="meta">{clock(m.created_at)}{mine && <span className="tick">{m.pending ? ' 🕓' : ' ✓'}</span>}</span>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {error && <div className="error inline" onClick={() => setError('')}>{error}</div>}
+
+      {channel.is_member ? (
+        <footer className="composer">
+          <textarea ref={inputRef} rows={1} value={text} placeholder="Message"
+            onChange={e => setText(e.target.value)} onKeyDown={onKey} maxLength={4096} />
+          <button className="send" onClick={send} disabled={!text.trim()} aria-label="Send">
+            <svg viewBox="0 0 24 24" width="24" height="24"><path fill="currentColor" d="M2.01 21 23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+          </button>
+        </footer>
+      ) : (
+        <footer className="composer join"><button className="primary wide" onClick={join}>Join channel</button></footer>
+      )}
+    </section>
+  );
+}
