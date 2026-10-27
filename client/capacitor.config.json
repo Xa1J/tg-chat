@@ -1,0 +1,9 @@
+{
+  "appId": "com.student.tgchat",
+  "appName": "TG Chat",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  }
+}
