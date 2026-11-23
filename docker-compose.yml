@@ -1,5 +1,5 @@
 # One command on the VM:  docker compose up -d --build
-# Then open http://<VM_IP>/
+# Then open http://<VM_IP>/  (or http://localhost:<WEB_PORT> if you changed WEB_PORT)
 services:
   db:
     image: postgres:16-alpine
@@ -33,7 +33,7 @@ services:
     restart: unless-stopped
     depends_on: [backend]
     ports:
-      - "80:80"
+      - "${WEB_PORT:-80}:80"   # set WEB_PORT=8080 in .env if port 80 is busy
 
 volumes:
   pgdata:
