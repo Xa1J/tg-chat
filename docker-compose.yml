@@ -22,6 +22,9 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://chat:${DB_PASSWORD:-chat}@db:5432/chat
       JWT_SECRET: ${JWT_SECRET:-please-change-me}
+      MEDIA_DIR: /data/media
+    volumes:
+      - media:/data/media   # uploaded photos, videos and files
     depends_on:
       db:
         condition: service_healthy
@@ -37,3 +40,4 @@ services:
 
 volumes:
   pgdata:
+  media:

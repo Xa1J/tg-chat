@@ -57,11 +57,29 @@ class Message(Base):
     author_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     text: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    # optional attachment (photo / video / audio / any file)
+    file_path: Mapped[str | None] = mapped_column(String(64), nullable=True)   # stored name, e.g. "3f2a….jpg"
+    file_name: Mapped[str | None] = mapped_column(String(255), nullable=True)  # original name shown to users
+    file_kind: Mapped[str | None] = mapped_column(String(8), nullable=True)    # image | video | audio | file
+    file_size: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+
+# Columns added after v1.0. create_all() doesn't alter existing tables, so add them here
+# (keeps databases created by v1.0 working without a migration tool).
+UPGRADES = [
+    "ALTER TABLE messages ADD COLUMN IF NOT EXISTS file_path VARCHAR(64)",
+    "ALTER TABLE messages ADD COLUMN IF NOT EXISTS file_name VARCHAR(255)",
+    "ALTER TABLE messages ADD COLUMN IF NOT EXISTS file_kind VARCHAR(8)",
+    "ALTER TABLE messages ADD COLUMN IF NOT EXISTS file_size BIGINT",
+]
 
 
 async def init_db() -> None:
+    from sqlalchemy import text
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        for stmt in UPGRADES:
+            await conn.execute(text(stmt))
 
 
 async def get_session():

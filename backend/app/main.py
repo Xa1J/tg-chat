@@ -1,6 +1,8 @@
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import (
+    Depends, FastAPI, File, Form, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import ValidationError
 from sqlalchemy import and_, func, select
@@ -8,11 +10,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .auth import create_token, current_user, decode_token, hash_password, verify_password
-from .config import CORS_ORIGINS
+from .config import CORS_ORIGINS, MESSAGE_MAX_LEN
 from .db import Channel, Membership, Message, SessionLocal, User, get_session, init_db
+from .media import kind_of, save_upload, serve
 from .realtime import hub
 from .schemas import (
-    ChannelIn, ChannelOut, LoginIn, MessageIn, MessageOut, RegisterIn, TokenOut, UserOut,
+    AttachmentOut, ChannelIn, ChannelOut, LoginIn, MessageIn, MessageOut, RegisterIn, TokenOut,
+    UserOut,
 )
 
 
@@ -31,8 +35,12 @@ app.add_middleware(
 # ---------- helpers ----------
 
 def msg_out(m: Message, author_name: str) -> MessageOut:
+    att = None
+    if m.file_path:
+        att = AttachmentOut(url=f"/api/media/{m.file_path}", name=m.file_name or m.file_path,
+                            kind=m.file_kind or "file", size=m.file_size or 0)
     return MessageOut(id=m.id, channel_id=m.channel_id, author_id=m.author_id,
-                      author_name=author_name, text=m.text, created_at=m.created_at)
+                      author_name=author_name, text=m.text, created_at=m.created_at, attachment=att)
 
 
 async def get_channel_or_404(session: AsyncSession, channel_id: int) -> Channel:
@@ -55,8 +63,9 @@ async def require_member(session: AsyncSession, channel_id: int, user_id: int) -
     return m
 
 
-async def save_message(session: AsyncSession, channel_id: int, user: User, text: str) -> MessageOut:
-    m = Message(channel_id=channel_id, author_id=user.id, text=text)
+async def save_message(session: AsyncSession, channel_id: int, user: User, text: str,
+                       **attachment) -> MessageOut:
+    m = Message(channel_id=channel_id, author_id=user.id, text=text, **attachment)
     session.add(m)
     await session.commit()
     out = msg_out(m, user.display_name)
@@ -212,6 +221,28 @@ async def send_message(channel_id: int, data: MessageIn, user: User = Depends(cu
                        session: AsyncSession = Depends(get_session)):
     await require_member(session, channel_id, user.id)
     return await save_message(session, channel_id, user, data.text.strip() or data.text)
+
+
+@app.post("/api/channels/{channel_id}/media", response_model=MessageOut, status_code=201)
+async def send_media(
+    channel_id: int,
+    file: UploadFile = File(...),
+    text: str = Form("", max_length=MESSAGE_MAX_LEN, description="Optional caption"),
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Send a photo, video, audio or any file (multipart/form-data), with an optional caption."""
+    await require_member(session, channel_id, user.id)
+    stored, size = await save_upload(file)
+    name = (file.filename or stored).replace("/", "_").replace("\\", "_")[-255:]
+    return await save_message(session, channel_id, user, text.strip(), file_path=stored,
+                              file_name=name, file_kind=kind_of(stored), file_size=size)
+
+
+@app.get("/api/media/{stored}")
+async def get_media(stored: str, name: str | None = None):
+    """Files have random names, so the link itself is the key (like Telegram's file links)."""
+    return serve(stored, name)
 
 
 @app.post("/api/channels/{channel_id}/read")

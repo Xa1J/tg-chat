@@ -5,3 +5,4 @@ asyncpg>=0.29
 bcrypt>=4.1
 PyJWT>=2.8
 pydantic>=2.7
+python-multipart>=0.0.9

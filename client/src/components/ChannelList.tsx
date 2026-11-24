@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Channel, User } from '../api';
-import { shortTime } from '../util';
+import { previewText, shortTime } from '../util';
 import Avatar from './Avatar';
 
 interface Props {
@@ -42,7 +42,7 @@ export default function ChannelList(p: Props) {
         <div className="chan-bottom">
           <span className="chan-preview">
             {c.last_message
-              ? <><span className="chan-author">{c.last_message.author_id === p.me.id ? 'You' : c.last_message.author_name}: </span>{c.last_message.text}</>
+              ? <><span className="chan-author">{c.last_message.author_id === p.me.id ? 'You' : c.last_message.author_name}: </span>{previewText(c.last_message)}</>
               : <span className="muted">{c.is_member ? 'No messages yet' : `${c.members} member${c.members === 1 ? '' : 's'}`}</span>}
           </span>
           {c.unread > 0 && <span className="badge">{c.unread > 999 ? '999+' : c.unread}</span>}

@@ -37,6 +37,13 @@ class MessageIn(BaseModel):
     text: str = Field(min_length=1, max_length=MESSAGE_MAX_LEN)
 
 
+class AttachmentOut(BaseModel):
+    url: str          # relative, e.g. /api/media/3f2a….jpg — prefix with the server address
+    name: str
+    kind: str         # image | video | audio | file
+    size: int
+
+
 class MessageOut(BaseModel):
     id: int
     channel_id: int
@@ -44,6 +51,7 @@ class MessageOut(BaseModel):
     author_name: str
     text: str
     created_at: datetime
+    attachment: AttachmentOut | None = None
 
 
 class ChannelOut(BaseModel):

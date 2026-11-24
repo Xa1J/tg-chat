@@ -14,6 +14,7 @@ Channel list + messages, like Telegram. One React codebase runs in the browser, 
 - Typing indicator ("Alice is typing…")
 - Infinite scroll upward through history (cursor paging by message id)
 - Optimistic sending (🕓 → ✓), REST fallback when the socket is down
+- **Media:** send photos, videos, audio and any file (up to 50 MB) with an optional caption — via the 📎 button, drag-and-drop, or pasting an image. Upload progress ring, inline video/audio players, full-screen photo viewer, download cards for documents
 - Message grouping, date separators, light and dark theme
 - Responsive: two panes on desktop, Telegram-style single pane with back navigation on phones
 - Load-test script that spams messages and reports throughput and latency
@@ -41,6 +42,7 @@ tg-chat/
 │       ├── db.py         SQLAlchemy models: users, channels, memberships, messages
 │       ├── auth.py       bcrypt + JWT
 │       ├── realtime.py   WebSocket connection hub (fan-out to channel members)
+│       ├── media.py      storing and serving uploaded files
 │       └── schemas.py    Pydantic request/response models
 ├── client/             React + Ionic (web, Capacitor mobile) + Electron (desktop)
 │   ├── src/              App, channel list, chat view, API + WebSocket client
@@ -60,7 +62,9 @@ tg-chat/
 | `users` | id, username (unique), display_name, password_hash |
 | `channels` | id, title, description, owner_id |
 | `memberships` | channel_id, user_id (unique pair), last_read_id |
-| `messages` | id, channel_id, author_id, text, created_at — index on `(channel_id, id)` |
+| `messages` | id, channel_id, author_id, text, created_at, file_path, file_name, file_kind, file_size — index on `(channel_id, id)` |
+
+Uploaded files are stored on disk (the `media` Docker volume) under random names; the database keeps only the name and metadata. Photos, videos and audio are shown inline; every other file type (including HTML and SVG) is always served as a download with `Content-Security-Policy: sandbox`, so an uploaded file can't run scripts in the chat.
 
 Unread count = messages in the channel with `id > last_read_id`. History paging uses `?before=<id>` (keyset pagination), which stays fast at millions of rows, unlike `OFFSET`.
 
@@ -131,6 +135,8 @@ On the phone, set the server address on the sign-in screen to `http://<VM_IP>`. 
 | POST | `/api/channels/{id}/join` · `/leave` | membership |
 | GET | `/api/channels/{id}/messages?before=&limit=` | history, oldest → newest |
 | POST | `/api/channels/{id}/messages` | send `{text}` (REST fallback) |
+| POST | `/api/channels/{id}/media` | send a file: `multipart/form-data` with `file` and optional `text` (caption) |
+| GET | `/api/media/{name}?name=` | download / stream an uploaded file (supports Range for video seeking) |
 | POST | `/api/channels/{id}/read?message_id=` | mark as read |
 | GET | `/api/health` | status + number of online users |
 
@@ -145,7 +151,8 @@ All endpoints except auth and health need `Authorization: Bearer <token>`.
 {"type": "ping"}
 
 // server → client
-{"type": "message", "message": {"id": 42, "channel_id": 1, "author_id": 7, "author_name": "Alice", "text": "hi", "created_at": "…"}}
+{"type": "message", "message": {"id": 42, "channel_id": 1, "author_id": 7, "author_name": "Alice", "text": "hi", "created_at": "…",
+                                "attachment": null}}   // or {"url": "/api/media/…jpg", "name": "photo.jpg", "kind": "image", "size": 20480}
 {"type": "ack", "client_id": "abc", "id": 42}
 {"type": "typing", "channel_id": 1, "user_id": 7, "name": "Alice"}
 {"type": "error", "detail": "Not a member"}
@@ -200,6 +207,7 @@ Flow: `feature/*` → `develop` → `main`.
 - [ ] Vector database: embeddings of messages in PostgreSQL with `pgvector` for semantic search ("find messages about deadlines")
 - [ ] ElasticSearch for full-text message search
 - [ ] Direct messages and private channels
-- [ ] Media / file attachments
+- [x] Media / file attachments
+- [ ] Image thumbnails and video previews generated on the server (smaller downloads on phones)
 - [ ] Push notifications (Capacitor Push + FCM)
 - [ ] HTTPS (Caddy or certbot in front of nginx)

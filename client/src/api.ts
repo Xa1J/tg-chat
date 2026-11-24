@@ -1,7 +1,10 @@
 export interface User { id: number; username: string; display_name: string }
+export interface Attachment { url: string; name: string; kind: 'image' | 'video' | 'audio' | 'file'; size: number }
 export interface Message {
   id: number; channel_id: number; author_id: number; author_name: string;
-  text: string; created_at: string; pending?: boolean; client_id?: string;
+  text: string; created_at: string; attachment?: Attachment | null;
+  // client-only fields for messages that are still being sent
+  pending?: boolean; client_id?: string; progress?: number; localUrl?: string;
 }
 export interface Channel {
   id: number; title: string; description: string; owner_id: number;
@@ -64,9 +67,32 @@ export const api = {
     req<Message[]>(`/channels/${id}/messages?limit=50${before ? `&before=${before}` : ''}`),
   send: (id: number, text: string) =>
     req<Message>(`/channels/${id}/messages`, { method: 'POST', body: JSON.stringify({ text }) }),
+  /** Upload a photo/video/file with an optional caption. Reports progress 0..1. */
+  sendMedia: (id: number, file: File, text: string, onProgress?: (p: number) => void) =>
+    new Promise<Message>((resolve, reject) => {
+      const form = new FormData();
+      form.append('file', file);
+      form.append('text', text);
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${getServer()}/api/channels/${id}/media`);
+      if (session.token) xhr.setRequestHeader('authorization', `Bearer ${session.token}`);
+      xhr.upload.onprogress = e => e.lengthComputable && onProgress?.(e.loaded / e.total);
+      xhr.onload = () => {
+        let body: any = {};
+        try { body = JSON.parse(xhr.responseText); } catch { /* not json */ }
+        if (xhr.status >= 200 && xhr.status < 300) resolve(body);
+        else reject(new Error(xhr.status === 413 ? 'File is too large' : body.detail || `Upload failed (HTTP ${xhr.status})`));
+      };
+      xhr.onerror = () => reject(new Error('Upload failed: network error'));
+      xhr.send(form);
+    }),
   markRead: (id: number, messageId: number) =>
     req(`/channels/${id}/read?message_id=${messageId}`, { method: 'POST' }),
 };
+
+/** Full URL for an attachment (the server returns paths like /api/media/abc.jpg). */
+export const mediaUrl = (a: Attachment, download = false) =>
+  getServer() + a.url + (download ? `?name=${encodeURIComponent(a.name)}` : '');
 
 type Handler = (ev: any) => void;
 

@@ -22,3 +22,28 @@ export function dayLabel(iso: string): string {
   if (d.toDateString() === new Date(now.getTime() - 864e5).toDateString()) return 'Yesterday';
   return d.toLocaleDateString([], { day: 'numeric', month: 'long', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
 }
+
+export function fileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+}
+
+const KIND_LABEL: Record<string, string> = { image: '🖼 Photo', video: '🎬 Video', audio: '🎵 Audio', file: '📎 File' };
+
+/** Short text for the channel list: caption, or "🖼 Photo" / file name when there's no caption. */
+export function previewText(m: { text: string; attachment?: { kind: string; name: string } | null }): string {
+  if (!m.attachment) return m.text;
+  const label = m.attachment.kind === 'file' ? `📎 ${m.attachment.name}` : KIND_LABEL[m.attachment.kind];
+  return m.text ? `${label.split(' ')[0]} ${m.text}` : label;
+}
+
+/** Same rules as the backend (backend/app/media.py): decided by file extension. */
+export function kindOfFile(f: File): 'image' | 'video' | 'audio' | 'file' {
+  const ext = f.name.split('.').pop()?.toLowerCase() || '';
+  if (['jpg', 'jpeg', 'png', 'gif', 'webp'].includes(ext)) return 'image';
+  if (['mp4', 'webm', 'mov', 'm4v'].includes(ext)) return 'video';
+  if (['mp3', 'm4a', 'ogg', 'oga', 'wav', 'aac'].includes(ext)) return 'audio';
+  return 'file';
+}

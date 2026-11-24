@@ -1,7 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, Channel, Message, Realtime, User } from '../api';
-import { clock, colorFor, dayLabel } from '../util';
+import { clock, colorFor, dayLabel, fileSize, kindOfFile } from '../util';
 import Avatar from './Avatar';
+import Media, { Lightbox } from './Media';
+
+const MAX_UPLOAD_MB = 50;
 
 interface Props {
   me: User;
@@ -21,10 +24,24 @@ export default function ChatView({ me, channel, rt, onBack, onJoined, onLeft, on
   const [typing, setTyping] = useState<Record<number, { name: string; until: number }>>({});
   const [error, setError] = useState('');
   const scroller = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
   const prevHeight = useRef<number | null>(null);
   const lastTypingSent = useRef(0);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);          // attachment waiting for a caption
+  const [filePreview, setFilePreview] = useState<string>('');
+  const [lightbox, setLightbox] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+
+  // preview thumbnail for the selected file
+  useEffect(() => {
+    if (!file || kindOfFile(file) !== 'image') { setFilePreview(''); return; }
+    const url = URL.createObjectURL(file);
+    setFilePreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
 
   // initial load
   useEffect(() => {
@@ -48,7 +65,8 @@ export default function ChatView({ me, channel, rt, onBack, onJoined, onLeft, on
         if (prev.some(x => x.id === m.id)) return prev;
         let next = prev;
         if (m.author_id === me.id) {
-          const i = prev.findIndex(x => x.pending && x.text === m.text);
+          // match our optimistic text message (media uploads are matched by their HTTP response)
+          const i = m.attachment ? -1 : prev.findIndex(x => x.pending && !x.attachment && x.text === m.text);
           if (i >= 0) next = [...prev.slice(0, i), ...prev.slice(i + 1)];
         }
         return [...next, m];
@@ -87,6 +105,17 @@ export default function ChatView({ me, channel, rt, onBack, onJoined, onLeft, on
     }
   }, [messages]);
 
+  // photos and videos change height when they finish loading: stay pinned to the bottom
+  useEffect(() => {
+    if (!inner.current) return;
+    const ro = new ResizeObserver(() => {
+      const el = scroller.current;
+      if (el && stickToBottom.current && prevHeight.current === null) el.scrollTop = el.scrollHeight;
+    });
+    ro.observe(inner.current);
+    return () => ro.disconnect();
+  }, []);
+
   // mark read
   useEffect(() => {
     const last = [...messages].reverse().find(m => !m.pending);
@@ -110,8 +139,57 @@ export default function ChatView({ me, channel, rt, onBack, onJoined, onLeft, on
     }
   }
 
+  /** Pick files: one file waits for a caption, several are sent right away. */
+  function pickFiles(list: FileList | File[] | null) {
+    const files = Array.from(list || []);
+    if (!files.length) return;
+    if (files.length === 1) { setFile(files[0]); inputRef.current?.focus(); return; }
+    files.forEach(f => sendFile(f, ''));
+  }
+
+  async function sendFile(f: File, caption: string) {
+    if (f.size > MAX_UPLOAD_MB * 1024 * 1024) { setError(`“${f.name}” is larger than ${MAX_UPLOAD_MB} MB`); return; }
+    stickToBottom.current = true;
+    const client_id = Math.random().toString(36).slice(2);
+    const localUrl = URL.createObjectURL(f);
+    const temp: Message = { id: -Date.now(), channel_id: channel.id, author_id: me.id, author_name: me.display_name,
+      text: caption, created_at: new Date().toISOString(), pending: true, client_id, progress: 0, localUrl,
+      attachment: { url: '', name: f.name, kind: kindOfFile(f), size: f.size } };
+    setMessages(prev => [...prev, temp]);
+    try {
+      const m = await api.sendMedia(channel.id, f, caption, p =>
+        setMessages(prev => prev.map(x => (x.client_id === client_id ? { ...x, progress: p } : x))));
+      // the WebSocket may have delivered it already; either way keep exactly one copy, in server order
+      setMessages(prev => (prev.some(x => x.id === m.id)
+        ? prev.filter(x => x.client_id !== client_id)
+        : prev.map(x => (x.client_id === client_id ? m : x))
+      ).sort((x, y) => (x.pending ? 1e15 : x.id) - (y.pending ? 1e15 : y.id)));
+    } catch (e: any) {
+      setError(`${f.name}: ${e.message}`);
+      setMessages(prev => prev.filter(x => x.client_id !== client_id));
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(localUrl), 5000);
+    }
+  }
+
+  function onPaste(e: React.ClipboardEvent) {
+    const files = Array.from(e.clipboardData.files);
+    if (files.length) { e.preventDefault(); pickFiles(files); }
+  }
+
+  function onDrop(e: React.DragEvent) {
+    e.preventDefault(); setDragging(false);
+    if (channel.is_member) pickFiles(e.dataTransfer.files);
+  }
+
   async function send() {
     const t = text.trim();
+    if (file) {
+      const f = file;
+      setFile(null); setText('');
+      await sendFile(f, t);
+      return;
+    }
     if (!t) return;
     setText('');
     stickToBottom.current = true;
@@ -132,6 +210,7 @@ export default function ChatView({ me, channel, rt, onBack, onJoined, onLeft, on
 
   function onKey(e: React.KeyboardEvent) {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); return; }
+    if (e.key === 'Escape' && file) { setFile(null); return; }
     if (Date.now() - lastTypingSent.current > 2500) { rt.typing(channel.id); lastTypingSent.current = Date.now(); }
   }
 
@@ -144,7 +223,12 @@ export default function ChatView({ me, channel, rt, onBack, onJoined, onLeft, on
     : `${channel.members} member${channel.members === 1 ? '' : 's'}`;
 
   return (
-    <section className="chat">
+    <section className={`chat ${dragging ? 'dragging' : ''}`}
+      onDragOver={e => { if (channel.is_member && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
+      onDragLeave={e => { if (e.currentTarget === e.target) setDragging(false); }}
+      onDrop={onDrop}>
+      {dragging && <div className="drop-hint" onDragLeave={() => setDragging(false)}><span>Drop files to send</span></div>}
+      {lightbox && <Lightbox src={lightbox} onClose={() => setLightbox(null)} />}
       <header className="chat-head">
         <button className="icon back" onClick={onBack} aria-label="Back">
           <svg viewBox="0 0 24 24" width="24" height="24"><path fill="currentColor" d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg>
@@ -160,6 +244,7 @@ export default function ChatView({ me, channel, rt, onBack, onJoined, onLeft, on
       </header>
 
       <div className="messages" ref={scroller} onScroll={onScroll}>
+       <div className="messages-inner" ref={inner}>
         {loading && <div className="loader">Loading…</div>}
         {!channel.is_member && (
           <div className="empty">{channel.description || 'This channel has no description.'}</div>
@@ -177,24 +262,45 @@ export default function ChatView({ me, channel, rt, onBack, onJoined, onLeft, on
               {newDay && <div className="day"><span>{dayLabel(m.created_at)}</span></div>}
               <div className={`row ${mine ? 'mine' : ''} ${lastInGroup ? 'tail' : ''}`}>
                 {!mine && (lastInGroup ? <Avatar id={m.author_id} name={m.author_name} size={34} /> : <div style={{ width: 34 }} />)}
-                <div className="bubble">
+                <div className={`bubble ${m.attachment ? `has-media ${m.text ? '' : 'no-caption'}` : ''}`}>
                   {!mine && firstInGroup && <div className="author" style={{ color: colorFor(m.author_id) }}>{m.author_name}</div>}
-                  <span className="text">{m.text}</span>
+                  {m.attachment && (
+                    <Media att={m.attachment} localUrl={m.localUrl} progress={m.pending ? m.progress : undefined} onOpenImage={setLightbox} />
+                  )}
+                  {m.text && <span className="text">{m.text}</span>}
                   <span className="meta">{clock(m.created_at)}{mine && <span className="tick">{m.pending ? ' 🕓' : ' ✓'}</span>}</span>
                 </div>
               </div>
             </div>
           );
         })}
+       </div>
       </div>
 
       {error && <div className="error inline" onClick={() => setError('')}>{error}</div>}
 
       {channel.is_member ? (
         <footer className="composer">
-          <textarea ref={inputRef} rows={1} value={text} placeholder="Message"
-            onChange={e => setText(e.target.value)} onKeyDown={onKey} maxLength={4096} />
-          <button className="send" onClick={send} disabled={!text.trim()} aria-label="Send">
+          {file && (
+            <div className="attach-preview">
+              {filePreview
+                ? <img src={filePreview} alt="" />
+                : <span className="file-icon small">{kindOfFile(file) === 'video' ? '🎬' : kindOfFile(file) === 'audio' ? '🎵' : '📄'}</span>}
+              <div className="attach-info">
+                <b>{file.name}</b>
+                <span className="muted">{fileSize(file.size)} · add a caption or press Enter</span>
+              </div>
+              <button className="icon" onClick={() => setFile(null)} aria-label="Remove attachment">✕</button>
+            </div>
+          )}
+          <button className="icon attach" onClick={() => fileInput.current?.click()} aria-label="Attach photo, video or file">
+            <svg viewBox="0 0 24 24" width="24" height="24"><path fill="currentColor" d="M16.5 6v11.5a4 4 0 0 1-8 0V5a2.5 2.5 0 0 1 5 0v10.5a1 1 0 0 1-2 0V6H10v9.5a2.5 2.5 0 0 0 5 0V5a4 4 0 0 0-8 0v12.5a5.5 5.5 0 0 0 11 0V6z"/></svg>
+          </button>
+          <input ref={fileInput} type="file" multiple hidden
+            onChange={e => { pickFiles(e.target.files); e.target.value = ''; }} />
+          <textarea ref={inputRef} rows={1} value={text} placeholder={file ? 'Add a caption…' : 'Message'}
+            onChange={e => setText(e.target.value)} onKeyDown={onKey} onPaste={onPaste} maxLength={4096} />
+          <button className="send" onClick={send} disabled={!text.trim() && !file} aria-label="Send">
             <svg viewBox="0 0 24 24" width="24" height="24"><path fill="currentColor" d="M2.01 21 23 12 2.01 3 2 10l15 2-15 2z"/></svg>
           </button>
         </footer>
