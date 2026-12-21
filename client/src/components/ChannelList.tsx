@@ -13,6 +13,7 @@ interface Props {
   onOpen: (c: Channel) => void;
   onCreate: (title: string, description: string) => Promise<void>;
   onLogout: () => void;
+  onProfile: () => void;
 }
 
 export default function ChannelList(p: Props) {
@@ -60,8 +61,11 @@ export default function ChannelList(p: Props) {
         <input className="search" placeholder="Search" value={p.query} onChange={e => p.onQuery(e.target.value)} />
         {menu && (
           <div className="menu" onClick={() => setMenu(false)}>
-            <div className="menu-user"><Avatar id={p.me.id} name={p.me.display_name} size={40} />
-              <div><b>{p.me.display_name}</b><div className="muted">@{p.me.username}</div></div></div>
+            <button className="menu-user" onClick={p.onProfile}>
+              <Avatar id={p.me.id} name={p.me.display_name} url={p.me.avatar_url} size={40} />
+              <div><b>{p.me.display_name}</b><div className="muted">@{p.me.username}</div></div>
+            </button>
+            <button onClick={p.onProfile}>My profile</button>
             <button onClick={() => setCreating(true)}>New channel</button>
             <button onClick={p.onLogout}>Log out</button>
           </div>

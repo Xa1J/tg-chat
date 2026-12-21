@@ -45,6 +45,13 @@ class Hub:
         if targets:
             await asyncio.gather(*(self._send(ws, payload) for ws in targets))
 
+    async def send_to_users(self, user_ids: set[int], event: dict) -> None:
+        """Send once to each listed user that is online (e.g. a profile change)."""
+        payload = json.dumps(event, default=str)
+        targets = [ws for uid in user_ids for ws in list(self.sockets.get(uid, ()))]
+        if targets:
+            await asyncio.gather(*(self._send(ws, payload) for ws in targets))
+
     async def _send(self, ws: WebSocket, payload: str) -> None:
         try:
             await asyncio.wait_for(ws.send_text(payload), timeout=5)

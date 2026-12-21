@@ -1,8 +1,6 @@
 node_modules/
 dist/
 release/
-client/android/
-client/ios/
 __pycache__/
 *.pyc
 .venv/

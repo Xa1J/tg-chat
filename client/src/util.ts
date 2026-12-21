@@ -47,3 +47,20 @@ export function kindOfFile(f: File): 'image' | 'video' | 'audio' | 'file' {
   if (['mp3', 'm4a', 'ogg', 'oga', 'wav', 'aac'].includes(ext)) return 'audio';
   return 'file';
 }
+
+/** One-line text for a reply quote: "🖼 Photo", "📎 File", caption or text. */
+export function replySnippet(r: { text: string; kind?: string | null; deleted?: boolean }): string {
+  if (r.deleted) return 'Deleted message';
+  if (!r.kind) return r.text;
+  const label = KIND_LABEL[r.kind] || KIND_LABEL.file;
+  return r.text ? `${label.split(' ')[0]} ${r.text}` : label;
+}
+
+/** Copy text; falls back to the old execCommand way where the Clipboard API isn't allowed. */
+export async function copyText(text: string): Promise<void> {
+  try { await navigator.clipboard.writeText(text); return; } catch { /* fall back */ }
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  document.execCommand('copy'); ta.remove();
+}

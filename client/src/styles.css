@@ -50,6 +50,9 @@ label input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--acc
 .server-box { text-align: left; font-size: 13px; color: var(--muted); }
 .server-box summary { cursor: pointer; padding: 4px 0; }
 .server-box label { margin-top: 8px; }
+.server-box .hint { display: block; margin-top: 6px; font-size: 12.5px; }
+.server-box code { font-size: 12px; background: var(--input); padding: 1px 5px; border-radius: 4px; }
+.login-logo { background: linear-gradient(145deg, #5b8def, #7c5cf0); }
 .primary { background: var(--accent); color: #fff; padding: 13px; border-radius: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .3px; }
 .primary:disabled { opacity: .6; }
 .primary.wide { width: 100%; }
@@ -187,3 +190,69 @@ label input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--acc
 .chat { position: relative; }
 .drop-hint { position: absolute; inset: 0; z-index: 30; display: grid; place-items: center; background: rgba(51,144,236,.15); border: 3px dashed var(--accent); border-radius: 12px; margin: 8px; }
 .drop-hint span { background: var(--bg); color: var(--accent); font-weight: 600; padding: 14px 22px; border-radius: 14px; box-shadow: 0 4px 16px rgba(0,0,0,.15); pointer-events: none; }
+
+/* ---------- replies, reactions, edit, menu ---------- */
+.reply-quote { display: flex; flex-direction: column; align-items: flex-start; text-align: left; width: 100%; min-width: 0;
+  border-left: 3px solid var(--accent); background: color-mix(in srgb, currentColor 6%, transparent);
+  border-radius: 6px; padding: 4px 8px; margin: 2px 0 4px; font-size: 14px; line-height: 1.3; cursor: pointer; }
+.reply-quote b { font-weight: 600; font-size: 13.5px; }
+.reply-quote span { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bubble.has-media .reply-quote { margin: 2px 2px 6px; width: calc(100% - 4px); }
+
+.reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; clear: both; }
+.bubble.has-media .reactions { padding: 0 4px; }
+.reaction { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px 2px 6px; border-radius: 14px; font-size: 14px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font-weight: 600; }
+.reaction .count { font-size: 13px; }
+.reaction.mine { background: var(--accent); color: #fff; }
+.row.mine .reaction { background: color-mix(in srgb, var(--meta-out) 18%, transparent); color: var(--meta-out); }
+.row.mine .reaction.mine { background: var(--meta-out); color: #fff; }
+
+.meta .edited { font-style: italic; }
+.tick.read { letter-spacing: -3px; padding-right: 3px; }
+
+.row.flash .bubble { animation: flash 1.5s ease; }
+@keyframes flash { 0%, 40% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 55%, transparent); } 100% { box-shadow: 0 1px 1px rgba(0,0,0,.12); } }
+.bubble.being-edited { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* on touch screens, long-press opens our menu instead of the system text menu */
+@media (hover: none) { .bubble { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } }
+
+.compose-context { flex-basis: 100%; display: flex; align-items: center; gap: 10px; background: var(--bg); border-radius: 14px;
+  padding: 6px 6px 6px 12px; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.ctx-icon { color: var(--accent); font-size: 20px; width: 24px; text-align: center; }
+.ctx-body { flex: 1; min-width: 0; display: flex; flex-direction: column; border-left: 2px solid var(--accent); padding-left: 10px; cursor: pointer; font-size: 14px; }
+.ctx-body b { color: var(--accent); font-weight: 600; }
+.ctx-body span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.composer .attach:disabled { opacity: .4; }
+
+.msg-menu-bg { position: fixed; inset: 0; z-index: 90; }
+.msg-menu { position: fixed; width: max-content; min-width: 200px; display: flex; flex-direction: column; gap: 6px; animation: pop .12s ease-out; }
+@keyframes pop { from { opacity: 0; transform: scale(.94); } }
+.reaction-picker { display: flex; gap: 2px; background: var(--bg); border-radius: 22px; padding: 4px; box-shadow: 0 4px 20px rgba(0,0,0,.22); }
+.reaction-picker button { width: 36px; height: 36px; border-radius: 50%; font-size: 22px; display: grid; place-items: center; transition: transform .1s; }
+.reaction-picker button:hover { transform: scale(1.2); background: var(--bg-hover); }
+.reaction-picker button.picked { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.menu-items { background: var(--bg); border-radius: 12px; padding: 4px; box-shadow: 0 4px 20px rgba(0,0,0,.22); display: flex; flex-direction: column; }
+.menu-item { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 8px; text-align: left; font-size: 15px; }
+.menu-item:hover { background: var(--bg-hover); }
+.menu-item.danger { color: var(--danger); }
+.menu-icon { width: 20px; text-align: center; opacity: .8; }
+
+/* ---------- profile pictures ---------- */
+.avatar-img { object-fit: cover; display: block; background: var(--input); }
+.avatar.clickable { cursor: pointer; }
+.author { cursor: pointer; }
+button.menu-user { text-align: left; width: 100%; border-radius: 8px 8px 0 0; }
+button.menu-user:hover { background: var(--bg-hover); }
+
+.modal.profile { align-items: center; text-align: center; position: relative; padding-top: 28px; max-width: 360px; }
+.profile-close { position: absolute; top: 8px; right: 8px; }
+.profile-photo { position: relative; }
+.profile-busy { position: absolute; inset: 0; border-radius: 50%; background: rgba(0,0,0,.45); color: #fff; font-size: 13px; font-weight: 600; display: grid; place-items: center; }
+.profile-name h3 { margin: 4px 0 2px; font-size: 20px; }
+.profile-actions { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+.profile-actions .primary { padding: 11px; }
+.link.danger { color: var(--danger); }
+.profile-form { width: 100%; display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--border); padding-top: 14px; }
+.profile-form .primary { padding: 11px; }
