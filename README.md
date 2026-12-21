@@ -285,8 +285,7 @@ With all messages fired at the same instant, latency is mostly queuing (around 1
 | `feature/mobile-capacitor` | Capacitor iPhone / Android app |
 | `feature/deploy-loadtest` | Docker, nginx, server script, load test |
 | `feature/media` | photos, videos and files in messages |
-| `feature/telegram-extras` | replies, edit / delete, reactions, read receipts |
-| `feature/profiles` | profile pictures and display names |
+| `feature/profiles` | profile pictures and display names; also replies, edit / delete, reactions, read receipts, Mac and iPhone app setup |
 
 Flow: `feature/*` → `develop` → `main`.
 
